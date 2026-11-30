@@ -1,7 +1,8 @@
 #!/bin/sh
 # Set up FORGE's local coding assistant on macOS (Apple silicon): Ollama with
 # Qwen3.8-27B as `forge-coder`, OpenCode as the interface, FORGE's checks as
-# its MCP tools. Safe to run again: every step checks before it changes anything.
+# its MCP tools, and the state of the Lima VM that `forge check` runs in
+# (local/lima.sh). Safe to run again: every step checks before it changes anything.
 #
 # Usage: local/setup.sh            (from the repository root)
 #        FORGE_BASE_MODEL=qwen3.8:27b-mlx local/setup.sh   (pick another base build)
@@ -49,6 +50,18 @@ say "OpenCode configuration"
 # The global file makes forge-coder the default model in every project, with
 # sharing, update checks and web search off. An existing file is kept.
 .venv/bin/python -c "from forge.assist.setup import write_global_config as w; p, n = w(); print(('wrote ' if n else 'kept existing ') + str(p))"
+
+say "Sandbox VM for forge check (Lima)"
+# forge check needs FORGE's Linux sandbox; on macOS it runs in a Lima VM. Creating
+# the VM downloads about 800 MB, so it is never created here without asking:
+# local/lima.sh create asks first.
+if ! command -v limactl >/dev/null; then
+  echo "Lima is not installed (brew install lima); forge check reports NOT RUN until the VM exists"
+elif [ -z "$(limactl list --format '{{.Status}}' "${FORGE_VM:-forge}" 2>/dev/null || true)" ]; then
+  echo "no VM yet: run local/lima.sh create (asks first), then local/lima.sh start --root <forge root>"
+else
+  .venv/bin/forge assist vm status || true
+fi
 
 say "Check"
 .venv/bin/forge assist doctor --project "$REPO" || true

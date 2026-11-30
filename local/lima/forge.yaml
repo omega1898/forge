@@ -1,0 +1,104 @@
+# FORGE's Linux sandbox for macOS: a small Lima VM that runs FORGE's controller
+# as root, so `forge check` runs in the real isolation backend
+# (forge/sandbox/linux_ns.py: Linux namespaces, cgroups, root).
+#
+# Why a VM: the sandbox's ~70 commands use fixed in-sandbox paths (/input,
+# /scratch, /case, /output) that only Linux mount namespaces provide; a
+# macOS Seatbelt backend would have to rewrite them. Platform records say the
+# work ran in a VM reached from macOS (virtualization: vm, interface_os: macos).
+#
+# What is shared with macOS, and why:
+# - Your home folder, READ-ONLY, at the same path. FORGE's code runs from your
+#   checkout, and a project approved as a source root (/Users/you/project) has
+#   the same path on both sides. The VM can read your home; it cannot change it.
+# - Ports 127.0.0.1:7457-7466 -> 127.0.0.1:7457-7466, for FORGE's API: one
+#   controller per FORGE root, so up to ten projects at once
+#   (forge/assist/vm.py PORTS). Every other port the VM opens stays inside it.
+#   The numbers match on both sides because the API checks the Host header
+#   against its own address.
+# - Nothing else. FORGE's record (SQLite, write-ahead log) lives on the VM's
+#   own disk: WAL works only for processes on one host, and a shared folder is
+#   two hosts. `limactl delete forge` deletes that record.
+#
+# Use it through local/lima.sh (create, start, stop, status, test); it asks
+# before downloading anything.
+minimumLimaVersion: 2.0.0
+
+base:
+# Ubuntu 26.04 LTS (Python 3.12+, GCC 14), digest-pinned images from Lima.
+- template:_images/ubuntu-26.04
+
+vmType: vz
+cpus: 4
+memory: 4GiB
+disk: 20GiB
+
+mountType: virtiofs
+mounts:
+- location: "~"
+  writable: false
+
+portForwards:
+- guestIP: 127.0.0.1
+  guestPortRange: [7457, 7466]
+  hostIP: 127.0.0.1
+  hostPortRange: [7457, 7466]
+- guestIP: 0.0.0.0
+  proto: any
+  guestPortRange: [1, 65535]
+  ignore: true
+
+# No containers: FORGE's sandbox is built from kernel namespaces, and the
+# containerd archive would add a few hundred megabytes to the download.
+containerd:
+  system: false
+  user: false
+
+ssh:
+  forwardAgent: false
+  forwardX11: false
+
+provision:
+# Runs as root on first boot. Package names differ between Ubuntu releases;
+# each group tries its alternatives in order and reports what is missing
+# (the tests that need a missing tool skip with that reason). This is the
+# inexpensive part of what .github/workflows/ci.yml installs; `local/lima.sh
+# toolchains` adds the rest (GNAT, JDK, clang-tidy, emulators, OCaml, radare2).
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eu -o pipefail
+    export DEBIAN_FRONTEND=noninteractive
+    # The marker is world-readable: the readiness probe below runs as the Lima user.
+    [ -e /etc/forge/provisioned ] && exit 0
+    apt-get update -q
+    apt-get install -y -q --no-install-recommends \
+      python3 python3-venv ca-certificates util-linux mount git make
+    for group in "gcc-14" "g++-14" "gfortran-14 gfortran" "cppcheck" "shellcheck" \
+                 "gnucobol4 gnucobol3 gnucobol"; do
+      done_group=no
+      for package in $group; do
+        if apt-get install -y -q --no-install-recommends "$package"; then done_group=yes; break; fi
+      done
+      [ "$done_group" = yes ] || echo "forge: not installed: $group" >&2
+    done
+    install -d -m 0700 /var/lib/forge
+    install -d -m 0755 /etc/forge
+    touch /etc/forge/provisioned
+
+probes:
+- mode: readiness
+  description: FORGE packages installed
+  script: |
+    #!/bin/bash
+    set -eu
+    if ! timeout 900s bash -c "until [ -e /etc/forge/provisioned ]; do sleep 3; done"; then
+      echo >&2 "FORGE provisioning did not finish; see /var/log/cloud-init-output.log"
+      exit 1
+    fi
+  hint: See /var/log/cloud-init-output.log in the VM (limactl shell forge sudo tail -50 /var/log/cloud-init-output.log)
+
+message: |
+  FORGE's sandbox VM is running. From macOS:
+    local/lima.sh start --root <forge root>   # start its controller, write the connection file
+    local/lima.sh status

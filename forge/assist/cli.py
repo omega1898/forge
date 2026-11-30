@@ -3,6 +3,7 @@
     forge assist doctor            what works on this machine, and the fix for what does not
     forge assist init [--project]  write OpenCode configuration, AGENTS.md, a review agent and commands
     forge assist mcp  [--project]  the MCP server OpenCode starts (stdio; not for interactive use)
+    forge assist vm   status|connect|disconnect   forge check on macOS through FORGE's Linux VM (Lima)
 """
 
 from __future__ import annotations
@@ -51,6 +52,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     workspace = Workspace(Path(args.project), forge_root=Path(args.root) if args.root else None,
                           endpoint=args.endpoint, model=args.model)
     lines = workspace.status({}).splitlines()
+    if sys.platform == "darwin":
+        from forge.assist.vm import status_lines
+
+        lines.extend(status_lines())
     opencode = shutil.which("opencode")
     lines.append(f"opencode: {opencode or 'not installed (brew install opencode)'}")
     global_path = Path.home() / ".config" / "opencode" / "opencode.json"
@@ -83,3 +88,6 @@ def add_parser(sub) -> None:  # noqa: ANN001 - argparse subparsers action
     init.set_defaults(handler=cmd_init)
     common(actions.add_parser("doctor", help="check the model, OpenCode, sandbox and controller")).set_defaults(
         handler=cmd_doctor)
+    from forge.assist.vm import add_parser as add_vm
+
+    add_vm(actions)

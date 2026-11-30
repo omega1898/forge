@@ -47,6 +47,13 @@ SAFE_ENV = {
 }
 ENV_NAME_OK = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 TOOLS = ("unshare", "mount", "umount", "pivot_root", "setpriv")
+# Firmware (DMI) names that only virtual machines report. arm64 CPUs have no
+# "hypervisor" flag, so on an Apple silicon Mac's VM this is the only sign.
+VM_FIRMWARE_MARKERS = ("apple virtualization", "qemu", "kvm", "virtualbox", "vmware", "parallels", "xen",
+                       "bochs", "cloud hypervisor", "virtual machine")
+# Where the person may reach a Linux backend from (ticket F17: a Linux VM on a
+# Mac, WSL on Windows). Declared by the launcher, which knows; never guessed.
+INTERFACE_OSES = ("macos", "windows")
 
 
 class _Pipe(threading.Thread):
@@ -70,7 +77,11 @@ class _Pipe(threading.Thread):
 class LinuxNamespaceBackend:
     backend_id = "linux_namespaces"
 
-    def __init__(self) -> None:
+    def __init__(self, *, interface_os: str | None = None) -> None:
+        if interface_os is not None and interface_os not in INTERFACE_OSES:
+            raise ForgeError(ErrorCode.INVALID_REQUEST,
+                             f"interface_os must be one of {', '.join(INTERFACE_OSES)}, not {interface_os!r}")
+        self.interface_os = interface_os
         self._tools = {name: shutil.which(name, path="/usr/bin:/usr/sbin:/bin:/sbin") for name in TOOLS}
         self._cgroups = cgroups.detect() if sys.platform == "linux" else None
         self._running: dict[str, tuple[subprocess.Popen, cgroups.JobCgroup | None]] = {}
@@ -121,6 +132,7 @@ class LinuxNamespaceBackend:
             suitable_for_hostile_code=False,
             notes=notes,
             virtualization=detect_virtualization(),
+            interface_os=self.interface_os,
         )
 
     # ------------------------------------------------------------------ run
@@ -316,11 +328,14 @@ def detect_virtualization(proc: str = "/proc", sys_root: str = "/sys") -> str:
     if os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv"):
         return "container"
     cpuinfo = read(f"{proc}/cpuinfo")
+    flags = next((line for line in cpuinfo.splitlines() if line.startswith(("flags", "Features"))), "")
+    firmware = " ".join(read(f"{sys_root}/class/dmi/id/{name}").strip()
+                        for name in ("sys_vendor", "product_name", "board_vendor")).lower()
+    if (" hypervisor" in flags or read(f"{sys_root}/hypervisor/type").strip()
+            or any(marker in firmware for marker in VM_FIRMWARE_MARKERS)):
+        return "vm"
     if not cpuinfo:
         return "unknown"
-    flags = next((line for line in cpuinfo.splitlines() if line.startswith(("flags", "Features"))), "")
-    if " hypervisor" in flags or read(f"{sys_root}/hypervisor/type").strip():
-        return "vm"
     return "none"
 
 

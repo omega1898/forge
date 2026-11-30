@@ -21,7 +21,8 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # once
 ```
 
 On macOS and Windows the sandboxed tests skip ("this backend runs only on
-Linux"). A skip is not a pass: say which checks did not run.
+Linux"). A skip is not a pass: say which checks did not run. On macOS,
+`local/lima.sh test` runs the suite in FORGE's Linux VM, as root, where they run.
 
 ## How to work
 

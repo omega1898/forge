@@ -4,7 +4,7 @@ The CLI holds no business logic. Every command is one call to the local
 API, the same call the editor extension will make, so a CLI command and an
 editor action produce the same recorded state transition.
 
-    forge serve   --root DIR                start the controller and API (foreground)
+    forge serve   --root DIR [--interface-os macos]   start the controller and API (foreground)
     forge init    --root DIR --name N --objective O [--source DIR]
     forge open    --root DIR
     forge resume  --root DIR [--since N]
@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from forge.api.client import ForgeClient, RpcError
-from forge.api.launcher import launch, read_connection
+from forge.api.launcher import launch, read_connection, start_command
 from forge.contracts.errors import ErrorCode, ForgeError
 from forge.reports.standup import escape, render_standup
 from forge.reports.summary import ProjectSummary
@@ -65,7 +65,7 @@ def _print(data: Any, as_json: bool, text: str) -> None:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    launched = launch(args.root, port=args.port)
+    launched = launch(args.root, port=args.port, interface_os=args.interface_os)
     print(f"FORGE controller listening on {launched.server.url} (connection file written for clients)")
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -502,7 +502,11 @@ def main(argv: list[str] | None = None) -> int:
         command.set_defaults(handler=handler)
         return command
 
-    add("serve", cmd_serve).add_argument("--port", type=int, default=0)
+    serve = add("serve", cmd_serve)
+    serve.add_argument("--port", type=int, default=0)
+    serve.add_argument("--interface-os", choices=["macos", "windows"], default=None,
+                       help="this Linux host is a VM (or WSL) the person reaches from macOS or Windows; "
+                            "recorded with every check's platform")
     init = add("init", cmd_init, mutating=True)
     init.add_argument("--name", required=True)
     init.add_argument("--objective", required=True)
@@ -549,6 +553,15 @@ def main(argv: list[str] | None = None) -> int:
     except RpcError as error:
         code = error.forge_code or error.code
         print(f"error: {code}: {error.message}", file=sys.stderr)
+        if error.code == 401 and getattr(args, "root", None) is not None:
+            print("the connection file is out of date (the controller restarted); refresh it with: "
+                  f"{start_command(args.root)}", file=sys.stderr)
+        return 1
+    except ConnectionError as error:
+        if getattr(args, "root", None) is None:
+            raise
+        print(f"error: resource_unavailable: the FORGE controller for {args.root} is not reachable "
+              f"({type(error).__name__}); start it with: {start_command(args.root)}", file=sys.stderr)
         return 1
     except ForgeError as error:
         print(f"error: {error.code.value}: {error.message}", file=sys.stderr)

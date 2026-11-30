@@ -18,6 +18,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -176,6 +177,10 @@ class Workspace:
         if not (self.project / visibility.PROJECT_FILE).is_file():
             raise ToolRefused(f"there is no {visibility.PROJECT_FILE} in the project, so there are no accepted "
                               "tests to run; a person creates one with `forge check init`")
+        from forge.api.client import RpcError
+        from forge.api.launcher import start_command
+
+        start = start_command(self.forge_root)
         try:
             client = _client(self.forge_root, timeout=CHECK_TIMEOUT_SECONDS)
             project_id = _project_id(client)
@@ -183,9 +188,17 @@ class Workspace:
             snapshot_id = captured["result"]["snapshot_id"]
             # accept_tests is a person's decision and is never sent from here.
             data = client.call("check.run", {"step": step, "snapshot_id": snapshot_id, "accept_tests": False})
+        except ValueError as error:  # the connection file names a non-loopback address
+            raise ToolRefused(f"the connection file for {self.forge_root} was refused: {error}") from None
+        except RpcError as error:
+            if error.code == 401:
+                raise ToolRefused("the connection file is out of date (the controller restarted); "
+                                  f"a person refreshes it with: {start}") from None
+            raise ToolRefused(f"the controller refused the check: {error.forge_code or error.code}: "
+                              f"{error.message[:500]}") from None
         except OSError as error:
-            raise ToolRefused(f"the FORGE controller is not reachable ({type(error).__name__}); "
-                              f"a person starts it with: forge serve --root {self.forge_root}") from None
+            raise ToolRefused(f"the FORGE controller is not reachable ({type(error).__name__})"
+                              f"{self._vm_detail()}; a person starts it with: {start}") from None
         lines = [f"snapshot {data['snapshot_id']}"]
         for item in data["steps"]:
             lines.extend(_check_line(item))
@@ -198,23 +211,65 @@ class Workspace:
             verdict = "passed"
         return "\n".join([f"forge check {step}: {verdict}", *lines])
 
+    def _vm_detail(self) -> str:
+        """Why a VM-served controller cannot be reached, when the VM itself is the reason."""
+        from forge.assist.vm import served_instance, vm_state
+
+        instance = served_instance(self.forge_root) if self.forge_root else None
+        if instance is None:
+            return ""
+        state = vm_state(instance)
+        return "" if state.running else f": {state.detail}"
+
+    def controller_status(self) -> tuple[str, dict[str, Any] | None]:
+        """One line about the controller, and its health report when it answered."""
+        if self.forge_root is None:
+            return "not configured (no --root given)", None
+        from forge.api.client import RpcError
+        from forge.api.launcher import start_command
+        from forge.client_cli import _client
+        from forge.contracts.errors import ForgeError
+
+        try:
+            health = _client(self.forge_root, timeout=5).call("health.get")
+        except ForgeError as error:
+            return error.message, None
+        except ValueError as error:
+            return f"connection file refused: {error}", None
+        except RpcError as error:
+            if error.code == 401:
+                return ("the connection file is out of date (the controller restarted); refresh it with: "
+                        f"{start_command(self.forge_root)}"), None
+            return f"answered with an error: {error.message[:200]}", None
+        except OSError as error:
+            return (f"not reachable ({type(error).__name__}){self._vm_detail()}; start it with: "
+                    f"{start_command(self.forge_root)}"), None
+        return f"running for {self.forge_root} (last event #{health.get('last_event_seq')})", health
+
     def status(self, arguments: dict[str, Any]) -> str:
+        from forge.platforms import where
+        from forge.sandbox.base import BackendCapabilities
         from forge.sandbox.linux_ns import LinuxNamespaceBackend
 
         lines = [f"project: {self.project}"]
         has_spec = (self.project / visibility.PROJECT_FILE).is_file()
         lines.append(f"forge.toml: {'present' if has_spec else 'absent (forge_check has no accepted tests to run)'}")
         lines.append("model: " + self.model_status())
-        caps = LinuxNamespaceBackend().capabilities()
-        lines.append("sandbox: " + ("available (" + caps.backend_id + ")" if caps.available
-                                    else f"unavailable: {caps.unavailable_reason} (forge_check reports not_run)"))
-        if self.forge_root is None:
-            lines.append("controller: not configured (no --root given)")
-        else:
-            from forge.api.launcher import connection_file
-
-            running = connection_file(self.forge_root).exists()
-            lines.append(f"controller: {'connection file present' if running else 'not running'} for {self.forge_root}")
+        controller, health = self.controller_status()
+        reported = (health or {}).get("check_sandbox")
+        try:
+            # Where forge_check runs is where the controller runs (in a VM on macOS), so ask it.
+            caps = BackendCapabilities.model_validate(reported) if reported else LinuxNamespaceBackend().capabilities()
+            # The controller says where it runs; a backend that cannot run here describes nothing.
+            place = f"{caps.backend_id} on {where(caps)}" if reported or caps.available else "this machine"
+            sandbox = (f"available: {place}" if caps.available
+                       else f"unavailable on {place}: {caps.unavailable_reason} (forge_check reports not_run)")
+            if not caps.available and not reported and sys.platform == "darwin":
+                sandbox += "; on macOS the checks run in FORGE's Linux VM (local/lima.sh)"
+        except ValueError:
+            sandbox = "the controller reported a sandbox this client cannot read"
+        lines.append("sandbox: " + sandbox)
+        lines.append("controller: " + controller)
         lines.append("always available: check_file, scan_secrets")
         return "\n".join(lines)
 
