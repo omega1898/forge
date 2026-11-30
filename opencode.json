@@ -1,0 +1,286 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "ollama/forge-coder",
+  "permissions": [
+    {
+      "action": "read",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.example",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "evaluation/*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": ".forge-eval/*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "hidden_tests/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env.*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "evaluation/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": ".forge-eval/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "hidden_tests/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "opencode.json",
+      "effect": "ask"
+    },
+    {
+      "action": "edit",
+      "resource": "opencode.jsonc",
+      "effect": "ask"
+    },
+    {
+      "action": "edit",
+      "resource": ".opencode/*",
+      "effect": "ask"
+    },
+    {
+      "action": "edit",
+      "resource": "AGENTS.md",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git status *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git diff *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git log *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git show *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "ls *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "pwd",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git push *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git reset --hard *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout -- *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git filter-branch *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git remote add *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git fetch *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git pull *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rm -rf *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rm -fr *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "sudo *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "curl *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "wget *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "ssh *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "scp *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "nc *",
+      "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "websearch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "forge_*",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ],
+  "policies": [
+    {
+      "action": "tool.use",
+      "resource": "edit:evaluation/*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "edit:.forge-eval/*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "edit:hidden_tests/*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "read:evaluation/*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "read:.forge-eval/*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "read:hidden_tests/*",
+      "effect": "deny"
+    }
+  ],
+  "agents": {
+    "build": {
+      "steps": 80
+    }
+  },
+  "mcp": {
+    "servers": {
+      "forge": {
+        "type": "local",
+        "command": [
+          ".venv/bin/python",
+          "-m",
+          "forge.client_cli",
+          "assist",
+          "mcp",
+          "--project",
+          "."
+        ],
+        "cwd": ".",
+        "protocol": "legacy",
+        "codemode": false,
+        "timeout": {
+          "startup": 20000,
+          "execution": 3600000
+        }
+      }
+    }
+  }
+}

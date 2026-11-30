@@ -114,6 +114,25 @@ def test_virtualization_is_detected_from_the_kernel_view(tmp_path: Path, version
     assert detect_virtualization(str(tmp_path / "missing"), str(tmp_path / "sys")) in ("unknown", "container")
 
 
+@pytest.mark.parametrize(("vendor", "product", "expected"), [
+    # FORGE's Lima VM on an Apple silicon Mac: arm64 has no "hypervisor" CPU flag, only the firmware says so.
+    ("Apple Inc.", "Apple Virtualization Generic Platform", "vm"),
+    ("QEMU", "QEMU Virtual Machine", "vm"),
+    ("Microsoft Corporation", "Virtual Machine", "vm"),
+    # Linux running directly on Apple hardware (Asahi) is not a VM.
+    ("Apple Inc.", "Apple MacBook Pro (14-inch, M2 Pro, 2023)", "none"),
+])
+def test_an_arm64_vm_is_detected_from_its_firmware(tmp_path: Path, vendor: str, product: str, expected: str) -> None:
+    (tmp_path / "proc").mkdir()
+    (tmp_path / "proc" / "version").write_text("Linux version 7.0.0-generic")
+    (tmp_path / "proc" / "cpuinfo").write_text("processor : 0\nFeatures\t: fp asimd evtstrm aes pmull sha1 sha2\n")
+    dmi = tmp_path / "sys" / "class" / "dmi" / "id"
+    dmi.mkdir(parents=True)
+    (dmi / "sys_vendor").write_text(vendor + "\n")
+    (dmi / "product_name").write_text(product + "\n")
+    assert detect_virtualization(str(tmp_path / "proc"), str(tmp_path / "sys")) in (expected, "container")
+
+
 # -------------------------------------------------- completion per platform
 
 

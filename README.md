@@ -48,6 +48,7 @@ Blueprint, design baseline 0.1 (4 November 2026)*.
 | F20 | Migration (partial): restartable batch with exactly-once output per record (a rolled-back checkpoint cannot duplicate a side effect); comparison against approved reference output with explicit accepted differences; preparer/reconciler separation; cutover and rollback rehearsal that refuses cutover on any unaccepted difference | **Done for a bounded step**: the live COBOL job is the approved behavior; the Java BigDecimal port matches it and a floating-point port's differences are exposed record by record. JCL and real cutover are not exercised |
 | F21 | Reverse engineering with radare2 in the sandbox: owned-sample intake; bounded extraction citing sample digest, address and image base; sample text fenced as untrusted data; hypothesis ledger decided by one-field-at-a-time experiments (the seeded little-endian hypothesis is refuted, big-endian supported); harness validated separately from parser findings; wrong image bases flagged; differential corpus against a compatibility implementation with mismatches turned into experiments | **Done for owned samples**; hostile samples need the RE virtual machine, which does not exist here |
 | F22 | Embedded (partial): host, emulator and hardware evidence tiers never stand in for each other; board actions need an approval bound to the board serial, image digest and operation; a simulated A/B board on the F07 external-effect path shows that power loss mid-flash leaves `unknown` state for a person and is never re-flashed automatically (EX-T11) | **Emulator tier done** (ARM build of the packet parser run under QEMU user-mode emulation, recorded as emulator evidence, never as hardware); real boards are simulated |
+| Assistant | Local coding assistant: OpenCode as the interface, Qwen3.8-27B through Ollama (loopback, 64k context, MLX), FORGE's checks as MCP tools (`forge assist mcp`: syntax gate, secrets scan, `forge check`, status); `forge assist init` writes OpenCode deny rules for the protected evaluation generated from `visibility.py`, approval rules for the shell, an `AGENTS.md`, a read-only review agent and `/check` and `/done` commands; sampling and thinking settings part of the model configuration's digest. See [docs/design/local-assistant.md](docs/design/local-assistant.md) | **Done** on macOS (M5 Pro); on macOS `forge check` runs in FORGE's Linux sandbox inside a Lima VM (`local/lima.sh`), so its evidence is Linux evidence |
 | Hybrid | Local model by default; a person may escalate a stuck task to a frontier model (Anthropic API, optional `forge[frontier]` extra). FORGE explains why the local loop stopped, builds the exact package to send, and sends it only when a trusted person approves that package's digest; refusals are recorded with their stated reason, never reworded around; frontier patches pass the same evaluator as local ones | **Done** (live API call needs `ANTHROPIC_API_KEY`) |
 | Compliance | Domain gates and control-by-control reports. A person picks what the software is for (`forge comply set avionics --level A`; also federal, defense, medical, banking, automotive, industrial, rail, nuclear, space, general); new execute tasks then carry the gate and cannot complete until its checks are met on the snapshot or waived by a person. 15 automated checks computed from recorded evidence; producers for a CycloneDX SBOM, secrets scan, requirements trace (`Implements:`/`Verifies:` tags) and offline OSV vulnerability matching; bundled NIST SP 800-53 Rev. 5 (with baselines), SP 800-171 Rev. 3 and SP 800-218 (SSDF) imported from NIST's official OSCAL files and cited by source URL and SHA-256; 37 industry standards named with how to obtain them; licensed standards imported by the user (OSCAL or CSV) and cited like NIST's; human attestations for process controls. See [docs/design/compliance.md](docs/design/compliance.md) | **Done** |
 | Quality | Coding standards as code: SEI CERT C/C++ (rules, risk tables and compliant examples bundled under CC BY 4.0), the 2025 CWE Top 25 and CISQ/OWASP memberships from a pinned CWE 5.0 pack, NASA/JPL Power of Ten (FORGE's own analyzer), Ada `pragma Restrictions`, Fortran 2018 conformance, PEP 8, ShellCheck; enforced by GCC 14 `-fanalyzer`, clang-tidy, cppcheck, ruff and the compilers in the sandbox; one SARIF 2.1.0 file per run with GitHub-compatible line fingerprints; and a quality gate in the assistant loop that rejects a model's test-passing change if it adds a blocking finding, sending back the broken rule and CERT's compliant example. Chosen in `forge.toml` (`[quality] standards = [...]`). See [docs/design/quality.md](docs/design/quality.md) and the research report in `reports/` | **Done** (MISRA/AUTOSAR/HIC++ text is not bundled: IDs only, or the user's licensed import) |
@@ -70,6 +71,30 @@ Acceptance results checked by the test suite (`tests/`):
   waiting and pending-decision items exactly, with no model involved; a
   summary rebuilt from the event log is identical to one read live; hostile
   titles cannot inject Markdown or HTML into the report. *(D01)*
+
+## Use it as a local coding assistant
+
+OpenCode is the interface, a local Qwen3.8-27B (through Ollama) writes the
+code, and FORGE's checks are its tools. Nothing leaves the machine. On macOS
+with Homebrew:
+
+```bash
+local/setup.sh
+```
+
+```bash
+opencode
+```
+
+To set up another project, run `.venv/bin/forge assist init --project /path/to/project`.
+It writes `opencode.json` with deny rules for the protected tests, plus
+`AGENTS.md`, a review agent and `/check` and `/done` commands.
+
+`forge check` needs FORGE's Linux sandbox. On a Mac it runs in a small Lima VM
+that runs the controller as root; `local/lima.sh create` sets it up (it asks
+first: about 800 MB of downloads), and `local/lima.sh start --root R` starts the
+controller for one FORGE root. What is built, measured speeds and limits are in
+[docs/design/local-assistant.md](docs/design/local-assistant.md).
 
 ## Try it
 

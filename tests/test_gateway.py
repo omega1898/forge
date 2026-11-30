@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from forge.contracts.base import StrictModel
 from forge.contracts.errors import ErrorCode, ForgeError
 from forge.gateway.adapters import FakeModelAdapter, OpenAICompatibleAdapter
-from forge.gateway.contracts import Message, ModelConfig
+from forge.gateway.contracts import GenerationRequest, Message, ModelConfig
 from forge.gateway.proposals import AgentProposal
 from forge.gateway.schema_subset import flat_schema, unsupported_features
 from forge.gateway.service import ModelGateway
@@ -358,3 +358,78 @@ def test_proposal_rules_per_action() -> None:
         AgentProposal(action="propose_patch", rationale="fix", patch="--- a\n+++ b\n")
     done = AgentProposal(action="complete", rationale="all criteria look satisfied")
     assert done.action == "complete"  # only a suggestion; the completion evaluator decides
+
+
+# ------------------------------------------- sampling and reasoning (local models)
+
+
+def test_sampling_and_thinking_are_part_of_the_identity_but_old_digests_stay_stable() -> None:
+    from forge.contracts.digests import digest_json
+
+    plain = config(provider_type="openai_compatible", endpoint="http://127.0.0.1:1")
+    legacy = {k: v for k, v in plain.model_dump(mode="json").items() if k not in ("top_p", "top_k", "thinking")}
+    assert plain.digest() == digest_json(legacy)  # configurations recorded before the fields existed
+    variants = {config(thinking="off").digest(), config(thinking="medium").digest(), config(top_p=0.95).digest(),
+                config(top_k=20).digest(), config().digest()}
+    assert len(variants) == 5
+    for bad in ({"top_p": 0.0}, {"top_p": 1.5}, {"top_k": 0}, {"thinking": "max"}):
+        with pytest.raises(ValueError):
+            config(**bad)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ('{"a": 1}', ('{"a": 1}', True)),
+    ('<think>weigh it</think>\n{"a": 1}', ('{"a": 1}', True)),
+    ('  <think>still going and out of budget', ("", False)),
+    ('{"note": "<think> inside a value stays"}', ('{"note": "<think> inside a value stays"}', True)),
+])
+def test_inline_reasoning_is_removed_before_parsing(text: str, expected: tuple[str, bool]) -> None:
+    from forge.gateway.adapters import strip_reasoning
+
+    assert strip_reasoning(text) == expected
+
+
+def test_sampling_and_thinking_reach_the_server_and_unfinished_reasoning_is_not_parsed(world) -> None:  # noqa: ANN001
+    seen: list[dict] = []
+
+    class Server(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/v1/chat/completions":
+                seen.append(body)
+                content = "<think>never closes" if seen and len(seen) > 2 else '{"answer": "yes"}'
+                if len(seen) == 1:
+                    content = "ready"
+                reply = {"choices": [{"message": {"content": content}, "finish_reason": "stop"}], "usage": {}}
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            data = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args) -> None:  # noqa: ANN002
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        adapter = OpenAICompatibleAdapter()
+        cfg = config(provider_type="openai_compatible", endpoint=f"http://127.0.0.1:{server.server_address[1]}",
+                     temperature=0.6, top_p=0.95, top_k=20, thinking="off")
+        request = GenerationRequest(call_id="c1", task_id=None, model_config_id=cfg.model_config_id, slot_id="s",
+                                    messages=[Message(role="user", content="hi")], output_schema=None,
+                                    max_output_tokens=32, deadline_ms=5000)
+        adapter.generate(cfg, request)
+        assert (seen[0]["top_p"], seen[0]["top_k"], seen[0]["reasoning_effort"]) == (0.95, 20, "none")
+        assert "top_p" not in json.dumps(adapter.generate(config(provider_type="openai_compatible",
+                                                                  endpoint=cfg.endpoint), request).text)
+        assert "top_p" not in seen[1] and "reasoning_effort" not in seen[1]  # unset means the server's default
+        unfinished = adapter.generate(cfg, request)
+        assert unfinished.text == "" and unfinished.finished is False
+        assert unfinished.finish_reason == "reasoning_unfinished"
+    finally:
+        server.shutdown()

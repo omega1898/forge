@@ -96,6 +96,24 @@ class FakeModelAdapter:
 # ------------------------------------------------------ OpenAI-compatible --
 
 
+def strip_reasoning(text: str) -> tuple[str, bool]:
+    """(answer, reasoning_finished): drop a leading <think>...</think> block some servers leave inline.
+
+    Ollama and llama-server return reasoning in a separate field, but a server or chat template that
+    inlines it would otherwise make every JSON reply look malformed. A <think> block that never
+    closes means the output budget ran out while the model was still reasoning; that is reported,
+    not parsed.
+    """
+    stripped = text.lstrip()
+    if not stripped.startswith("<think>"):
+        return text, True
+    end = stripped.find("</think>")
+    if end < 0:
+        return "", False
+    return stripped[end + len("</think>"):].lstrip(), True
+
+
+
 class OpenAICompatibleAdapter:
     """Chat-completions transport for a local server (for example llama-server)."""
 
@@ -161,6 +179,12 @@ class OpenAICompatibleAdapter:
             "temperature": config.temperature,
             "stream": False,
         }
+        if config.top_p is not None:
+            body["top_p"] = config.top_p
+        if config.top_k is not None:
+            body["top_k"] = config.top_k  # not in OpenAI's API; llama-server and Ollama accept it
+        if config.thinking is not None:
+            body["reasoning_effort"] = "none" if config.thinking == "off" else config.thinking
         if request.output_schema is not None:
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": request.slot_id, "schema": request.output_schema}}
@@ -172,6 +196,9 @@ class OpenAICompatibleAdapter:
             finish = choice.get("finish_reason")
         except (KeyError, IndexError, TypeError):
             raise AdapterTransportError("response has no completion choice") from None
+        text, thought_finished = strip_reasoning(text)
+        if not thought_finished:
+            finish = "reasoning_unfinished"
         usage = data.get("usage") or {}
         return RawGeneration(
             text=text,

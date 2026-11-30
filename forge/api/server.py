@@ -63,10 +63,12 @@ class ApiServer:
         port: int = 0,
         job_service=None,  # noqa: ANN001
         work_root=None,  # noqa: ANN001 - Path where `forge check` builds and runs (None: checks unavailable)
+        sandbox=None,  # noqa: ANN001 - SandboxBackend for `forge check` (default: the Linux namespace backend)
     ) -> None:
         self.controller = controller
         self.job_service = job_service
         self.work_root = work_root
+        self._sandbox = sandbox
         self._check_service = None
         self._tokens = dict(tokens)
         self.lock = threading.RLock()
@@ -304,10 +306,16 @@ class ApiServer:
             raise ForgeError(ErrorCode.RESOURCE_UNAVAILABLE, "this controller was started without a work directory")
         if self._check_service is None:
             from forge.check.service import CheckService
+
+            self._check_service = CheckService(self.controller, self.sandbox(), self.work_root)
+        return self._check_service
+
+    def sandbox(self):  # noqa: ANN201 - SandboxBackend
+        if self._sandbox is None:
             from forge.sandbox.linux_ns import LinuxNamespaceBackend
 
-            self._check_service = CheckService(self.controller, LinuxNamespaceBackend(), self.work_root)
-        return self._check_service
+            self._sandbox = LinuxNamespaceBackend()
+        return self._sandbox
 
     def _check_run(self, actor: ActorContext, params: dict[str, Any]) -> dict[str, Any]:
         step = self._text(params, "step", limit=32) or "all"
@@ -361,6 +369,10 @@ class ApiServer:
 
     def _health(self, actor: ActorContext, params: dict[str, Any]) -> dict[str, Any]:
         health: dict[str, Any] = {"controller": "ok", "last_event_seq": self.controller.store.last_event_seq()}
+        if self.work_root is not None:
+            # Where `forge check` executes, as the backend measures it (a client on
+            # another OS, such as macOS reaching a Linux VM, reads it from here).
+            health["check_sandbox"] = self.sandbox().capabilities().model_dump(mode="json")
         if self.job_service is not None:
             health["pending_dispatch"] = len(self.controller.store.pending_outbox())
             health["hosts"] = {}
