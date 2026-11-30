@@ -1,0 +1,21 @@
+# forge-coder: the local model FORGE and OpenCode use by default.
+# Base: Qwen3.8-27B (Apache-2.0), 4-bit, run by Ollama's MLX runner. Measured on
+# an M5 Pro (64 GB), 9.8k-token prompt: MLX 207 tok/s prompt reading, 11.8 tok/s
+# writing, 28 GB in memory at 64k context; the GGUF build with MTP drafting
+# (qwen3.8:27b-mtp-q4_K_M): 160 and 11.9 tok/s, 16 GB. Switch to it if memory is tight.
+# Prompt reading dominates an agent's first turn (OpenCode sends ~15k tokens).
+# When Qwen4-27B publishes weights, change the FROM line and run local/setup.sh;
+# the model digest FORGE records changes with it.
+FROM qwen3.8:27b-mlx
+
+# 64k tokens of working context. The model supports 262k; raise this only if
+# you need it: the KV cache is allocated up front and comes out of the same
+# unified memory the weights use.
+PARAMETER num_ctx 65536
+
+# Qwen's recommendation for precise coding work in thinking mode.
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95
+PARAMETER top_k 20
+PARAMETER min_p 0
+PARAMETER presence_penalty 0

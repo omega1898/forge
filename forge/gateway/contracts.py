@@ -47,9 +47,23 @@ class ModelConfig(StrictModel):
     max_output_tokens: int = Field(ge=16)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     probe_suite_version: int = 1
+    # Sampling and reasoning change behavior as much as the weights do: Qwen's model cards advise
+    # against greedy decoding in thinking mode, and one model with thinking on or off is two
+    # different generators. None means the server's default. A None field is left out of the
+    # digest, so configurations recorded before these fields existed keep their identity.
+    top_p: float | None = Field(default=None, gt=0.0, le=1.0)
+    top_k: int | None = Field(default=None, ge=1, le=1000)
+    thinking: Literal["off", "low", "medium", "high"] | None = None
 
     def digest(self) -> str:
-        return digest_json(self.model_dump(mode="json"))
+        dump = self.model_dump(mode="json")
+        for name in OPTIONAL_IDENTITY:
+            if dump[name] is None:
+                del dump[name]
+        return digest_json(dump)
+
+
+OPTIONAL_IDENTITY = ("top_p", "top_k", "thinking")
 
 
 class CapabilityReport(StrictModel):
